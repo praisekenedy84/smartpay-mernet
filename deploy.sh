@@ -7,9 +7,7 @@ set -e
 echo "==> Installing dependencies..."
 npm install
 
-echo "==> Opening port 3000 on firewall..."
-ufw allow 3000
-ufw reload
+echo "==> Set up an HTTPS proxy to 127.0.0.1:3000 for browser and feed traffic."
 
-echo "==> Starting server (dashboard + attlog poller run together)..."
+echo "==> Starting SmartPay and the central sync worker..."
 node server.js

@@ -1,37 +1,10 @@
 require('dotenv').config();
 const { randomUUID } = require('crypto');
-const { Pool } = require('pg');
 const { evaluateShiftCompliance } = require('./lib/shiftCompliance');
 const { normalizePhoneE164, sendSms } = require('./lib/textify');
 const { renderEligibilitySms } = require('./lib/smsTemplate');
-const { ensureSmartpayExtendedTables } = require('./lib/schemaSmartpay');
-
-const pool = new Pool({
-  host: process.env.DB_HOST,
-  port: process.env.DB_PORT,
-  database: process.env.DB_NAME,
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  connectionTimeoutMillis: 8000,
-  idleTimeoutMillis: 30_000,
-  max: 4,
-});
-
-pool.on('error', (err) => {
-  console.error(`[${new Date().toISOString()}] [pool] idle client error:`, err.message);
-});
-
-process.on('unhandledRejection', (err) => {
-  console.error(`[${new Date().toISOString()}] [poller] unhandledRejection:`, err && err.message ? err.message : err);
-});
-
-const POLL_INTERVAL_MS = 15 * 1000;
 const SETTING_KEY_DEFAULT_SHIFT = 'default_shift_id';
 const SETTING_SMS_TEMPLATE = 'sms_eligibility_template';
-
-let shiftCache = null;
-let shiftCachedAt = 0;
-let shiftCacheForId = null;
 
 async function ensureSettings(client) {
   await client.query(`
@@ -79,22 +52,6 @@ async function loadEmployeeShiftMap(client) {
     map.set(String(row.id).trim(), row.shift_id);
   }
   return map;
-}
-
-async function getShift(client, shiftId) {
-  const now = Date.now();
-  if (shiftCache && shiftCacheForId === shiftId && now - shiftCachedAt < 60000) return shiftCache;
-  const r = await client.query('SELECT * FROM shift_config WHERE id = $1 AND active = TRUE', [shiftId]);
-  if (!r.rows.length) {
-    return null;
-  }
-  shiftCache = r.rows[0];
-  shiftCachedAt = now;
-  shiftCacheForId = shiftId;
-  console.log(
-    `  📋 Default shift: ${shiftCache.shift_name} | in ${shiftCache.checkin_start}-${shiftCache.checkin_end} | out ${shiftCache.checkout_start}-${shiftCache.checkout_end}`
-  );
-  return shiftCache;
 }
 
 async function loadShiftMap(client, shiftIds) {
@@ -151,7 +108,7 @@ async function upsertSmsLog(client, params) {
       id, employee_id, work_date, phone, message_body, daily_rate_snapshot,
       textify_message_id, status, provider_error, raw_response, updated_at
     )
-    VALUES ($1, $2, CURRENT_DATE, $3, $4, $5, $6, $7, $8, $9::jsonb, now())
+    VALUES ($1, $2, COALESCE(NULLIF(current_setting('smartpay.work_date',true),'')::date,CURRENT_DATE), $3, $4, $5, $6, $7, $8, $9::jsonb, now())
     ON CONFLICT (employee_id, work_date) DO UPDATE SET
       phone = EXCLUDED.phone,
       message_body = EXCLUDED.message_body,
@@ -176,18 +133,17 @@ async function upsertSmsLog(client, params) {
   );
 }
 
-const SMS_SUCCESS_STATUSES = new Set(['delivered', 'sent', 'sending', 'pending']);
+const SMS_SUCCESS_STATUSES = new Set(['delivered', 'sent', 'sending', 'pending', 'queued']);
 
-async function resolveDailyEvents(client, defaultShiftId, employeeShiftMap) {
-  await ensureSmartpayExtendedTables(client);
+async function resolveDailyEvents(client, defaultShiftId, employeeShiftMap, settings = {}) {
   await ensureSettings(client);
   const smsTemplate = await getSmsTemplate(client);
-  const dateRow = await client.query('SELECT CURRENT_DATE::text AS d');
+  const dateRow = await client.query("SELECT COALESCE(NULLIF(current_setting('smartpay.work_date',true),'')::date,CURRENT_DATE)::text AS d");
   const todayStr = dateRow.rows[0] && dateRow.rows[0].d ? dateRow.rows[0].d : '';
 
   const employees = await client.query(`
     SELECT DISTINCT employee_id FROM attendance_log
-    WHERE DATE(raw_event_time) = CURRENT_DATE
+    WHERE DATE(raw_event_time) = COALESCE(NULLIF(current_setting('smartpay.work_date',true),'')::date,CURRENT_DATE)
   `);
 
   const shiftIdSet = new Set([Number(defaultShiftId)]);
@@ -204,7 +160,7 @@ async function resolveDailyEvents(client, defaultShiftId, employeeShiftMap) {
       SELECT id, raw_event_time, TO_CHAR(raw_event_time, 'HH24:MI:SS') AS tclock
       FROM attendance_log
       WHERE employee_id = $1
-        AND DATE(raw_event_time) = CURRENT_DATE
+        AND DATE(raw_event_time) = COALESCE(NULLIF(current_setting('smartpay.work_date',true),'')::date,CURRENT_DATE)
       ORDER BY raw_event_time ASC
     `,
       [employee_id]
@@ -221,7 +177,7 @@ async function resolveDailyEvents(client, defaultShiftId, employeeShiftMap) {
       UPDATE attendance_log
       SET event_type = 'SCAN', payment_triggered = FALSE
       WHERE employee_id = $1
-        AND DATE(raw_event_time) = CURRENT_DATE
+        AND DATE(raw_event_time) = COALESCE(NULLIF(current_setting('smartpay.work_date',true),'')::date,CURRENT_DATE)
     `,
       [employee_id]
     );
@@ -247,7 +203,7 @@ async function resolveDailyEvents(client, defaultShiftId, employeeShiftMap) {
     }
 
     const empHr = await client.query(
-      `SELECT id, firstname, lastname, phonenumber, daily_rate, shift_id
+      `SELECT id, firstname, lastname, phonenumber, daily_rate, shift_id, provider
        FROM employeex WHERE TRIM(id::text) = TRIM($1::text) LIMIT 1`,
       [employee_id]
     );
@@ -269,7 +225,7 @@ async function resolveDailyEvents(client, defaultShiftId, employeeShiftMap) {
 
     if (isOneScan || !eligibleForPayment || !shift) {
       await client.query(
-        `DELETE FROM payment_queue WHERE employee_id = $1 AND event_date = CURRENT_DATE`,
+        `DELETE FROM payment_queue WHERE status='PENDING' AND employee_id = $1 AND event_date = COALESCE(NULLIF(current_setting('smartpay.work_date',true),'')::date,CURRENT_DATE)`,
         [employee_id]
       );
       continue;
@@ -277,7 +233,7 @@ async function resolveDailyEvents(client, defaultShiftId, employeeShiftMap) {
 
     if (!emp) {
       await client.query(
-        `DELETE FROM payment_queue WHERE employee_id = $1 AND event_date = CURRENT_DATE`,
+        `DELETE FROM payment_queue WHERE status='PENDING' AND employee_id = $1 AND event_date = COALESCE(NULLIF(current_setting('smartpay.work_date',true),'')::date,CURRENT_DATE)`,
         [employee_id]
       );
       continue;
@@ -287,37 +243,41 @@ async function resolveDailyEvents(client, defaultShiftId, employeeShiftMap) {
     const displayName =
       `${emp.firstname || ''} ${emp.lastname || ''}`.trim() || String(employee_id);
     const phoneRaw = emp.phonenumber != null ? String(emp.phonenumber).trim() : '';
-    const phoneE164 = phoneRaw ? normalizePhoneE164(phoneRaw) : null;
+    const phoneE164 = phoneRaw ? normalizePhoneE164(phoneRaw,settings.country) : null;
 
-    const checkoutTime = lastScan.raw_event_time;
+    if (settings.payments === false && !settings.sms) continue;
+    if (settings.payments !== false) {
+      const checkoutTime = lastScan.raw_event_time;
 
-    await client.query(
-      `
-      INSERT INTO payment_queue
-        (employee_id, event_date, checkout_time, status, compliant, amount)
-      VALUES ($1, CURRENT_DATE, $2, 'PENDING', TRUE, $3)
-      ON CONFLICT (employee_id, event_date) DO UPDATE SET
-        checkout_time = EXCLUDED.checkout_time,
-        compliant = TRUE,
-        amount = EXCLUDED.amount,
-        status = 'PENDING'
-    `,
-      [employee_id, checkoutTime, rateSnap]
-    );
+      await client.query(
+        `
+        INSERT INTO payment_queue
+          (employee_id, event_date, checkout_time, status, compliant, amount, provider, currency)
+        VALUES ($1, COALESCE(NULLIF(current_setting('smartpay.work_date',true),'')::date,CURRENT_DATE), $2, 'PENDING', TRUE, $3, $4, $5)
+        ON CONFLICT (employee_id, event_date) DO UPDATE SET
+          checkout_time = EXCLUDED.checkout_time,
+          compliant = TRUE,
+          amount = EXCLUDED.amount,
+          provider = EXCLUDED.provider, currency = EXCLUDED.currency
+        WHERE payment_queue.status = 'PENDING'
+      `,
+        [employee_id, checkoutTime, rateSnap, settings.paymentProvider || emp.provider, settings.currency || 'TZS']
+      );
 
-    await client.query(
-      `
-      UPDATE attendance_log
-      SET payment_triggered = TRUE
-      WHERE employee_id = $1
-        AND event_type = 'CHECK_IN'
-        AND DATE(raw_event_time) = CURRENT_DATE
-    `,
-      [employee_id]
-    );
+      await client.query(
+        `
+        UPDATE attendance_log
+        SET payment_triggered = TRUE
+        WHERE employee_id = $1
+          AND event_type = 'CHECK_IN'
+          AND DATE(raw_event_time) = COALESCE(NULLIF(current_setting('smartpay.work_date',true),'')::date,CURRENT_DATE)
+      `,
+        [employee_id]
+      );
 
+    }
     const logR = await client.query(
-      `SELECT id, status FROM sms_log WHERE employee_id = $1 AND work_date = CURRENT_DATE`,
+      `SELECT id, status FROM sms_log WHERE employee_id = $1 AND work_date = COALESCE(NULLIF(current_setting('smartpay.work_date',true),'')::date,CURRENT_DATE)`,
       [employee_id]
     );
     const existingLog = logR.rows[0];
@@ -326,11 +286,12 @@ async function resolveDailyEvents(client, defaultShiftId, employeeShiftMap) {
       continue;
     }
 
+    if (settings.sms === false) continue;
     const messageBody = renderEligibilitySms(smsTemplate, {
       name: displayName,
       amount: rateSnap,
       date: todayStr,
-      currency: 'TZS',
+      currency: settings.currency || 'TZS',
     });
 
     if (!phoneE164) {
@@ -349,7 +310,22 @@ async function resolveDailyEvents(client, defaultShiftId, employeeShiftMap) {
       continue;
     }
 
-    const sendResult = await sendSms({ receiver: phoneE164, content: messageBody });
+    if (settings.outbox) {
+      await upsertSmsLog(client, {
+        id: existingLog?.id || randomUUID(),
+        employee_id: String(employee_id).trim(),
+        phone: phoneE164,
+        message_body: messageBody,
+        daily_rate_snapshot: rateSnap,
+        textify_message_id: null,
+        status: 'queued',
+        provider_error: null,
+        raw_response: null,
+      });
+      continue;
+    }
+
+    const sendResult = await sendSms({ receiver: phoneE164, content: messageBody, settings });
     if (sendResult.ok) {
       await upsertSmsLog(client, {
         id: existingLog ? existingLog.id : randomUUID(),
@@ -380,84 +356,5 @@ async function resolveDailyEvents(client, defaultShiftId, employeeShiftMap) {
   }
 }
 
-async function poll() {
-  let client;
-  try {
-    client = await pool.connect();
-  } catch (err) {
-    const code = err && err.code ? ` (${err.code})` : '';
-    console.error(`[${new Date().toISOString()}] DB connect failed${code}: ${err && err.message ? err.message : err} — will retry on next interval`);
-    return;
-  }
-  try {
-    await client.query(`
-      CREATE TABLE IF NOT EXISTS poller_state (
-        key   TEXT PRIMARY KEY,
-        value TEXT
-      )
-    `);
-
-    const stateRow = await client.query("SELECT value FROM poller_state WHERE key = 'last_attlog_id'");
-    const lastProcessed = stateRow.rows.length ? stateRow.rows[0].value : '1970-01-01 00:00:00';
-
-    const newRows = await client.query(
-      `
-      SELECT * FROM attlog
-      WHERE authdatetime > $1
-      ORDER BY authdatetime ASC
-      LIMIT 500
-    `,
-      [lastProcessed]
-    );
-
-    if (!newRows.rows.length) {
-      console.log(`[${new Date().toISOString()}] Poll: no new rows`);
-      return;
-    }
-
-    console.log(`[${new Date().toISOString()}] Poll: ${newRows.rows.length} new scan(s)`);
-
-    const defaultShiftId = await getDefaultShiftId(client);
-    const employeeShiftMap = await loadEmployeeShiftMap(client);
-    const shift = await getShift(client, defaultShiftId);
-    if (!shift) {
-      console.warn('  ⚠ No active shift config for default_shift_id — seed shift_config first');
-    }
-
-    for (const row of newRows.rows) {
-      await processRow(client, row, employeeShiftMap, defaultShiftId);
-    }
-
-    await resolveDailyEvents(client, defaultShiftId, employeeShiftMap);
-
-    const latest = newRows.rows[newRows.rows.length - 1].authdatetime;
-    await client.query(
-      `
-      INSERT INTO poller_state (key, value) VALUES ('last_attlog_id', $1)
-      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
-    `,
-      [latest]
-    );
-
-    console.log(`  ✅ Watermark: ${latest}`);
-  } catch (err) {
-    console.error(`[${new Date().toISOString()}] Poll error:`, err.message);
-  } finally {
-    client.release();
-  }
-}
-
-console.log(`SmartPay Poller starting — interval: ${POLL_INTERVAL_MS / 1000}s, host: ${process.env.DB_HOST}:${process.env.DB_PORT}`);
-
-(async function startPoller() {
-  try {
-    const probe = await pool.connect();
-    probe.release();
-    console.log('Connected to PostgreSQL — initial probe ok');
-  } catch (err) {
-    const code = err && err.code ? ` (${err.code})` : '';
-    console.error(`Initial DB probe failed${code}: ${err && err.message ? err.message : err} — poller will keep retrying`);
-  }
-  poll();
-  setInterval(poll, POLL_INTERVAL_MS);
-})();
+module.exports = { processRow, loadEmployeeShiftMap, getDefaultShiftId, resolveDailyEvents };
+if (require.main === module) console.log('Start the central worker with npm start.')

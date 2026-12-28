@@ -832,6 +832,7 @@
 </style>
 </head>
 <body>
+<nav style="display:flex;gap:15px;justify-content:flex-end;padding:8px 4%"><strong>COMPANY_CONTEXT</strong><a style="color:inherit" href="/branches?company=COMPANY_NUMBER">Branch logs</a><a style="color:inherit" href="/operations">Operations</a><a style="color:inherit" href="/platform">Companies</a><form method="post" action="/logout"><button class="refresh-btn">Sign out</button></form></nav>
 
 <div class="app-shell">
   <aside class="app-sidebar" id="sidebar-aside" aria-label="Application navigation">
@@ -958,17 +959,7 @@
 
   <!-- SMS (logs + template — requires admin session) -->
   <div class="panel" id="panel-sms">
-    <div id="sms-gate" class="table-wrap" style="padding:28px;max-width:520px;margin:0 auto">
-      <div class="section-title" style="margin-bottom:12px" data-i18n="sms_gate_title">SMS — admin only</div>
-      <p class="emp-id" style="line-height:1.6;margin-bottom:16px" data-i18n-html="sms_gate_body"></p>
-      <div class="input-row" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-        <input type="password" id="sms-gate-pw" data-i18n-placeholder="ph_admin_password" placeholder="Administrator password" style="flex:1;min-width:200px;padding:10px 12px;border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:var(--radius-sm)">
-        <button type="button" class="btn btn-primary" onclick="smsGateLogin()" data-i18n="btn_unlock_sms">Unlock SMS</button>
-      </div>
-      <div id="sms-gate-error" style="color:var(--danger);font-family:var(--mono);font-size:11px;margin-top:12px"></div>
-    </div>
-
-    <div id="sms-main" style="display:none">
+    <div id="sms-main">
       <div class="panel-toolbar">
         <h2 data-i18n="sms_main_heading">SMS log &amp; template</h2>
         <div class="panel-toolbar-actions">
@@ -1183,18 +1174,7 @@
 
   <!-- ADMIN -->
   <div class="panel" id="panel-admin">
-    <div id="admin-lock">
-      <div class="admin-lock">
-        <div class="admin-lock-title" data-i18n="admin_lock_title">Administrator access required</div>
-        <div class="input-row">
-          <input type="password" id="admin-pw-input" data-i18n-placeholder="ph_enter_admin" placeholder="Enter admin password" style="width:260px">
-          <button class="btn btn-primary" onclick="adminLogin()" data-i18n="btn_unlock">Unlock</button>
-        </div>
-        <div id="admin-pw-error" style="color:var(--danger);font-family:var(--mono);font-size:11px;margin-top:12px;"></div>
-      </div>
-    </div>
-
-    <div id="admin-content" style="display:none">
+    <div id="admin-content">
 
       <!-- Shift Config -->
       <div class="table-wrap" style="padding:22px;margin-bottom:20px">
@@ -1802,10 +1782,10 @@ function refreshActivePanelData() {
   } else if (id === 'panel-compliance') loadCompliance();
   else if (id === 'panel-summary') loadSummary();
   else if (id === 'panel-employees') loadEmployeeTab();
-  else if (id === 'panel-sms' && adminToken) {
+  else if (id === 'panel-sms') {
     loadSmsSettings();
     loadSmsLogs(smsLogsPage);
-  } else if (id === 'panel-admin' && adminToken) {
+  } else if (id === 'panel-admin') {
     loadShiftConfig();
     loadEmployees();
   }
@@ -1852,85 +1832,20 @@ function initLocale() {
 }
 
 const BASE = '';
-const ADMIN_SESSION_KEY = 'smartpay-admin-session';
-let adminToken = '';
+const companyId = 'COMPANY_NUMBER';
+const request = window.fetch.bind(window);
+window.fetch = async (url, options = {}) => {
+  if (!String(url).startsWith('/api/')) return request(url, options);
+  const headers = new Headers(options.headers);
+  headers.set('X-Company', companyId);
+  const response = await request(url, { ...options, headers });
+  if ([401,403,409].includes(response.status)) location.replace('/platform');
+  return response;
+};
 let smsLogsPage = 1;
 
-function updateSmsPanelGate() {
-  const gate = document.getElementById('sms-gate');
-  const main = document.getElementById('sms-main');
-  if (!gate || !main) return;
-  if (adminToken) {
-    gate.style.display = 'none';
-    main.style.display = 'block';
-  } else {
-    gate.style.display = 'block';
-    main.style.display = 'none';
-    const ge = document.getElementById('sms-gate-error');
-    if (ge) ge.textContent = '';
-  }
-}
-
-async function smsGateLogin() {
-  const pwEl = document.getElementById('sms-gate-pw');
-  const pw = pwEl ? pwEl.value : '';
-  const errEl = document.getElementById('sms-gate-error');
-  if (!pw) {
-    if (errEl) errEl.textContent = tx('err_enter_admin_pw');
-    return;
-  }
-  try {
-    const r = await fetch(BASE + '/api/admin/shifts', { headers: { 'x-admin-token': pw } });
-    if (!r.ok) {
-      if (errEl) errEl.textContent = tx('err_incorrect_password');
-      return;
-    }
-    if (errEl) errEl.textContent = '';
-    unlockAdmin(pw);
-    if (pwEl) pwEl.value = '';
-  } catch (e) {
-    if (errEl) errEl.textContent = tx('err_connection');
-  }
-}
-
-function unlockAdmin(pw) {
-  adminToken = pw;
-  try { sessionStorage.setItem(ADMIN_SESSION_KEY, pw); } catch (e) {}
-  document.getElementById('admin-lock').style.display = 'none';
-  document.getElementById('admin-content').style.display = 'block';
-  document.getElementById('admin-pw-error').textContent = '';
-  loadShiftConfig(); loadEmployees(); loadEmployeeTab();
-  loadSmsSettings(); loadSmsLogs(1);
-  updateSmsPanelGate();
-}
-
 function adminLogout() {
-  adminToken = '';
-  try { sessionStorage.removeItem(ADMIN_SESSION_KEY); } catch (e) {}
-  document.getElementById('admin-lock').style.display = '';
-  document.getElementById('admin-content').style.display = 'none';
-  const inp = document.getElementById('admin-pw-input');
-  if (inp) inp.value = '';
-  const smsPw = document.getElementById('sms-gate-pw');
-  if (smsPw) smsPw.value = '';
-  document.getElementById('admin-pw-error').textContent = '';
-  loadEmployeeTab();
-  updateSmsPanelGate();
-  toast(tx('toast_admin_session_ended'));
-}
-
-async function restoreAdminSession() {
-  let saved = '';
-  try { saved = sessionStorage.getItem(ADMIN_SESSION_KEY) || ''; } catch (e) {}
-  if (!saved) return;
-  try {
-    const r = await fetch(BASE + '/api/admin/shifts', { headers: { 'x-admin-token': saved } });
-    if (!r.ok) throw new Error('unauthorized');
-    unlockAdmin(saved);
-  } catch (e) {
-    adminToken = '';
-    try { sessionStorage.removeItem(ADMIN_SESSION_KEY); } catch (err) {}
-  }
+  document.querySelector('form[action="/logout"]').submit();
 }
 
 function updateClock() {
@@ -1953,13 +1868,10 @@ function showTab(name) {
   if (name === 'compliance') loadCompliance();
   if (name === 'summary') loadSummary();
   if (name === 'sms') {
-    updateSmsPanelGate();
-    if (adminToken) {
-      loadSmsSettings();
-      loadSmsLogs(smsLogsPage);
-    }
+    loadSmsSettings();
+    loadSmsLogs(smsLogsPage);
   }
-  if (name === 'admin' && adminToken) {
+  if (name === 'admin') {
     loadShiftConfig();
     loadEmployees();
   }
@@ -2072,7 +1984,7 @@ async function loadLive() {
       const pay=row.payment_triggered?'<span class="badge badge-ontime">'+escHtml(tx('pay_queued'))+'</span>':'<span class="badge badge-ignored">—</span>';
       const evLabel = eventTypeLabel(row.event_type);
       return `<tr>
-        <td><div class="emp-name">${fmtName(row)}</div><div class="emp-id">${escHtml(row.employee_id)}</div></td>
+        <td><div class="emp-name">${escHtml(fmtName(row))}</div><div class="emp-id">${escHtml(row.employee_id)}</div></td>
         <td><span class="badge ${bc}">${escHtml(evLabel)}</span></td>
         <td><span class="time-val">${fmtTime(row.raw_event_time)}</span></td>
         <td><span class="emp-id">${escHtml(tx('shift_word'))} ${row.shift_id||1}</span></td>
@@ -2104,7 +2016,7 @@ async function loadCompliance() {
     }
     document.getElementById('compliance-count').textContent = tx('compliance_n_employees', { n: j.data.length });
     tbody.innerHTML=j.data.map(row=>`<tr>
-      <td><div class="emp-name">${fmtName(row)}</div><div class="emp-id">${row.employee_id}</div></td>
+      <td><div class="emp-name">${escHtml(fmtName(row))}</div><div class="emp-id">${escHtml(row.employee_id)}</div></td>
       <td>
         <span class="time-val">${fmtTime(row.check_in)}</span>
         <div style="margin-top:3px">${deltaLabel(row.minutes_late,'late')}</div>
@@ -2117,7 +2029,7 @@ async function loadCompliance() {
       <td>${complianceBadge(row.checkout_status)}</td>
       <td><span class="emp-id" style="font-size:13px;color:var(--text)">${row.total_scans}</span></td>
       <td>
-        <div class="emp-id">${row.shift_name||'—'}</div>
+        <div class="emp-id">${escHtml(row.shift_name||'—')}</div>
         <div class="emp-id" style="font-size:10px;margin-top:3px;color:var(--muted)">
           ${escHtml(tx('shift_in_short'))} ${row.checkin_start||'—'}–${row.checkin_end||'—'} &nbsp;|&nbsp; ${escHtml(tx('shift_out_short'))} ${row.checkout_start||'—'}–${row.checkout_end||'—'}
         </div>
@@ -2181,8 +2093,8 @@ async function loadSummary() {
           ? `<button type="button" class="scan-link" data-scan-eid="${eidAttr}" data-scan-name="${nameAttr}" title="${escHtml(tx('scans_view_all'))}">${n}</button>`
           : `<span class="emp-id">0</span>`;
       return `<tr>
-        <td><div class="emp-name">${nm}</div><div class="emp-id">${row.employee_id}</div></td>
-        <td><span class="time-val">${row.phonenumber || '—'}</span></td>
+        <td><div class="emp-name">${escHtml(nm)}</div><div class="emp-id">${escHtml(row.employee_id)}</div></td>
+        <td><span class="time-val">${escHtml(row.phonenumber || '—')}</span></td>
         <td><span class="time-val">${fmtTime(row.check_in)}</span></td>
         <td><span class="time-val">${fmtTime(row.check_out)}</span></td>
         <td>${scansCell}</td>
@@ -2251,33 +2163,12 @@ document.getElementById('summary-body').addEventListener('click', function (e) {
   openDailyScansModal(id, name);
 });
 
-function adminLogin() {
-  const pw=document.getElementById('admin-pw-input').value;
-  fetch(BASE+'/api/admin/shifts',{headers:{'x-admin-token':pw}}).then(r=>{
-    if(r.ok){
-      unlockAdmin(pw);
-    } else {
-      document.getElementById('admin-pw-error').textContent = tx('admin_incorrect_pw');
-    }
-  });
-}
-document.addEventListener('keydown',e=>{
-  if (e.key !== 'Enter') return;
-  if (document.getElementById('panel-sms') && document.getElementById('panel-sms').classList.contains('active') && !adminToken) {
-    smsGateLogin();
-    return;
-  }
-  if (!document.getElementById('panel-admin').classList.contains('active')) return;
-  if (adminToken) return;
-  adminLogin();
-});
-
 async function saveGlobalDefaultShift() {
   const sel = document.getElementById('global-default-shift-select');
   if (!sel || !sel.value) { toast(tx('toast_choose_shift'), false); return; }
   const r = await fetch(BASE + '/api/admin/settings/default-shift', {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', 'x-admin-token': adminToken },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ shift_id: parseInt(sel.value, 10) }),
   });
   const j = await r.json();
@@ -2286,7 +2177,7 @@ async function saveGlobalDefaultShift() {
 }
 
 async function loadShiftConfig() {
-  const j=await(await fetch(BASE+'/api/admin/shifts',{headers:{'x-admin-token':adminToken}})).json();
+  const j=await(await fetch(BASE+'/api/admin/shifts')).json();
   if(!j.success) return;
   const defId = j.default_shift_id != null ? Number(j.default_shift_id) : 1;
   const globalPanel = `
@@ -2369,7 +2260,7 @@ async function saveShift(id) {
     checkout_start:document.getElementById('co_start_'+id).value,
     checkout_end:  document.getElementById('co_end_'+id).value,
   };
-  const j=await(await fetch(BASE+'/api/admin/shifts/'+id,{method:'PUT',headers:{'Content-Type':'application/json','x-admin-token':adminToken},body:JSON.stringify(body)})).json();
+  const j=await(await fetch(BASE+'/api/admin/shifts/'+id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
   toast(j.success ? tx('shift_saved') : tx('toast_error_detail', { detail: j.error || tx('toast_failed') }), j.success);
   if(j.success) loadShiftConfig();
 }
@@ -2383,7 +2274,7 @@ async function addShift() {
     checkout_end:  document.getElementById('new-co-end').value,
   };
   if(!body.shift_name){toast(tx('shift_name_required'),false);return;}
-  const j=await(await fetch(BASE+'/api/admin/shifts',{method:'POST',headers:{'Content-Type':'application/json','x-admin-token':adminToken},body:JSON.stringify(body)})).json();
+  const j=await(await fetch(BASE+'/api/admin/shifts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
   toast(j.success ? tx('shift_added') : tx('toast_error_detail', { detail: j.error || tx('toast_failed') }), j.success);
   if(j.success){document.getElementById('new-shift-name').value='';loadShiftConfig();}
 }
@@ -2398,28 +2289,28 @@ async function saveEmployee() {
     provider:   document.getElementById('emp-provider').value.trim(),
   };
   if(!body.id){toast(tx('emp_id_required'),false);return;}
-  const j=await(await fetch(BASE+'/api/admin/employees',{method:'POST',headers:{'Content-Type':'application/json','x-admin-token':adminToken},body:JSON.stringify(body)})).json();
+  const j=await(await fetch(BASE+'/api/admin/employees',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
   toast(j.success ? tx('emp_saved') : tx('toast_error_detail', { detail: j.error || tx('toast_failed') }), j.success);
   if(j.success) loadEmployees();
 }
 
 async function loadEmployees() {
-  const j=await(await fetch(BASE+'/api/admin/employees',{headers:{'x-admin-token':adminToken}})).json();
+  const j=await(await fetch(BASE+'/api/admin/employees')).json();
   const tbody=document.getElementById('emp-body');
   if(!j.success||!j.data.length){tbody.innerHTML='<tr><td colspan="5" class="no-data">'+escHtml(tx('no_employees_registered'))+'</td></tr>';return;}
   tbody.innerHTML=j.data.map(e=>`<tr>
-    <td><span class="emp-id">${e.id}</span></td>
-    <td class="emp-name">${e.firstname||''} ${e.lastname||''}</td>
-    <td><span class="time-val">${e.phonenumber||'—'}</span></td>
+    <td><span class="emp-id">${escHtml(e.id)}</span></td>
+    <td class="emp-name">${escHtml(e.firstname||'')} ${escHtml(e.lastname||'')}</td>
+    <td><span class="time-val">${escHtml(e.phonenumber||'—')}</span></td>
     <td><span class="time-val">${Number(e.daily_rate||0).toLocaleString()} TZS</span></td>
-    <td><span class="emp-id">${e.provider||'—'}</span></td>
+    <td><span class="emp-id">${escHtml(e.provider||'—')}</span></td>
   </tr>`).join('');
 }
 
 async function loadSmsSettings() {
-  if (!adminToken) return;
+
   try {
-    const r = await fetch(BASE + '/api/admin/settings/sms-template', { headers: { 'x-admin-token': adminToken } });
+    const r = await fetch(BASE + '/api/admin/settings/sms-template');
     const j = await r.json();
     const ta = document.getElementById('sms-template-input');
     const hint = document.getElementById('sms-template-default-hint');
@@ -2432,11 +2323,11 @@ async function loadSmsSettings() {
 }
 
 async function saveSmsTemplate() {
-  if (!adminToken) return;
+
   const template = document.getElementById('sms-template-input').value;
   const r = await fetch(BASE + '/api/admin/settings/sms-template', {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', 'x-admin-token': adminToken },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ template }),
   });
   const j = await r.json();
@@ -2444,7 +2335,7 @@ async function saveSmsTemplate() {
 }
 
 async function loadSmsLogs(page) {
-  if (!adminToken) return;
+
   const tbody = document.getElementById('sms-log-body');
   const meta = document.getElementById('sms-log-meta');
   const prevBtn = document.getElementById('sms-log-prev');
@@ -2462,7 +2353,7 @@ async function loadSmsLogs(page) {
   tbody.innerHTML = '<tr><td colspan="9" class="no-data">' + escHtml(tx('loading_soft')) + '</td></tr>';
   const loc = appLocale === 'sw' ? 'sw-TZ' : 'en-GB';
   try {
-    const r = await fetch(url, { headers: { 'x-admin-token': adminToken } });
+    const r = await fetch(url);
     const j = await r.json();
     if (!j.success) {
       tbody.innerHTML = '<tr><td colspan="9" class="no-data">' + escHtml(j.error || tx('toast_failed')) + '</td></tr>';
@@ -2506,8 +2397,8 @@ let allShifts = [];
 
 async function loadEmployeeTab() {
   allShifts = [];
-  if (adminToken) {
-    const sr = await fetch(BASE+'/api/admin/shifts', {headers:{'x-admin-token':adminToken}});
+  {
+    const sr = await fetch(BASE+'/api/admin/shifts');
     if (sr.ok) {
       const sj = await sr.json();
       if (sj.success) allShifts = sj.data;
@@ -2549,17 +2440,15 @@ async function loadEmployeeTab() {
     const swipeMeta = e.swipe_count != null
       ? `<span class="emp-id" style="display:block;margin-top:4px">${escHtml(tx('emp_swipes_attlog', { n: e.swipe_count }))}</span>`
       : '';
-    const actions = adminToken
-      ? `<button type="button" class="btn btn-secondary btn-sm" onclick='editEmployee(${JSON.stringify(e.id)})'>${escHtml(tx('btn_edit'))}</button>
-         <button type="button" class="btn btn-sm" style="background:transparent;border:1px solid var(--danger);color:var(--danger);margin-left:6px" onclick='deleteEmployee(${JSON.stringify(e.id)}, ${JSON.stringify(displayName)})'>${escHtml(tx('btn_delete'))}</button>
-         <button type="button" class="btn btn-sm" style="background:rgba(239,68,68,0.12);border:1px solid var(--danger);color:var(--danger);margin-left:6px;font-weight:600" title="${escHtml(tx('confirm_delete_full', { name: displayName, id: e.id }))}" onclick='purgeEmployeeFull(${JSON.stringify(e.id)}, ${JSON.stringify(displayName)})'>${escHtml(tx('btn_purge'))}</button>`
-      : '<span class="emp-id">' + escHtml(tx('emp_unlock_admin_edit')) + '</span>';
+    const actions = `<button type="button" class="btn btn-secondary btn-sm" onclick='editEmployee(${escHtml(JSON.stringify(e.id))})'>${escHtml(tx('btn_edit'))}</button>
+         <button type="button" class="btn btn-sm" style="background:transparent;border:1px solid var(--danger);color:var(--danger);margin-left:6px" onclick='deleteEmployee(${escHtml(JSON.stringify(e.id))}, ${escHtml(JSON.stringify(displayName))})'>${escHtml(tx('btn_delete'))}</button>
+         <button type="button" class="btn btn-sm" style="background:rgba(239,68,68,0.12);border:1px solid var(--danger);color:var(--danger);margin-left:6px;font-weight:600" title="${escHtml(tx('confirm_delete_full', { name: displayName, id: e.id }))}" onclick='purgeEmployeeFull(${escHtml(JSON.stringify(e.id))}, ${escHtml(JSON.stringify(displayName))})'>${escHtml(tx('btn_purge'))}</button>`;
     return `<tr>
-      <td><span class="emp-id">${e.id}</span>${swipeMeta}</td>
-      <td class="emp-name">${displayName}</td>
-      <td><span class="time-val">${e.phonenumber||'—'}</span></td>
+      <td><span class="emp-id">${escHtml(e.id)}</span>${swipeMeta}</td>
+      <td class="emp-name">${escHtml(displayName)}</td>
+      <td><span class="time-val">${escHtml(e.phonenumber||'—')}</span></td>
       <td><span class="time-val">${e.daily_rate != null && e.daily_rate !== '' ? Number(e.daily_rate).toLocaleString() + ' TZS' : '—'}</span></td>
-      <td><span class="emp-id">${e.provider||'—'}</span></td>
+      <td><span class="emp-id">${escHtml(e.provider||'—')}</span></td>
       <td>${
         shift
           ? (e.shift_is_default === true
@@ -2574,10 +2463,6 @@ async function loadEmployeeTab() {
 }
 
 function openEmpModal(prefillId) {
-  if (!adminToken) {
-    toast(tx('toast_unlock_admin_first'), false);
-    return;
-  }
   // Reset form
   ['modal-emp-id','modal-emp-first','modal-emp-last','modal-emp-phone','modal-emp-rate','modal-emp-provider'].forEach(id=>{
     document.getElementById(id).value='';
@@ -2607,7 +2492,7 @@ document.getElementById('emp-modal-overlay').addEventListener('click', function(
 });
 
 async function editEmployee(id) {
-  const r = await fetch(BASE+'/api/admin/employees/'+encodeURIComponent(id), {headers:{'x-admin-token':adminToken}});
+  const r = await fetch(BASE+'/api/admin/employees/'+encodeURIComponent(id));
   const j = await r.json();
   if (!j.success) {
     toast(tx('err_load_employee', { detail: String(j.error || r.status) }), false);
@@ -2629,7 +2514,7 @@ async function editEmployee(id) {
 
 async function purgeEmployee(id, name, summaryKey) {
   const url = BASE + '/api/admin/employees/' + encodeURIComponent(id) + '?purge=1';
-  const r = await fetch(url, { method: 'DELETE', headers: { 'x-admin-token': adminToken } });
+  const r = await fetch(url, { method: 'DELETE' });
   const j = await r.json();
   if (!j.success) {
     toast(tx('toast_error_detail', { detail: j.error || String(r.status) }), false);
@@ -2651,7 +2536,6 @@ async function deleteEmployee(id, name) {
   if (!confirm(tx('confirm_delete', { name, id }))) return;
   const r = await fetch(BASE + '/api/admin/employees/' + encodeURIComponent(id), {
     method: 'DELETE',
-    headers: { 'x-admin-token': adminToken },
   });
   const j = await r.json();
   if (!j.success) {
@@ -2675,7 +2559,7 @@ async function deleteEmployee(id, name) {
 }
 
 async function purgeEmployeeFull(id, name) {
-  if (!adminToken) { toast(tx('toast_unlock_admin_first'), false); return; }
+
   if (!confirm(tx('confirm_delete_full', { name, id }))) return;
   await purgeEmployee(id, name, 'toast_emp_purged');
 }
@@ -2691,9 +2575,9 @@ async function empIdSearch(val) {
     const j = await r.json();
     if(!j.success||!j.data.length){dd.classList.remove('open');return;}
     dd.innerHTML = j.data.map(e=>`
-      <div class="emp-dropdown-item" onclick="selectEmployeeFromDropdown('${e.id}','${e.firstname||''}','${e.lastname||''}','${e.phonenumber||''}','${e.daily_rate||0}','${e.provider||''}','${e.shift_id||''}')">
-        <div>${e.firstname||''} ${e.lastname||''}</div>
-        <div class="emp-dropdown-id">${e.id}</div>
+      <div class="emp-dropdown-item" onclick="selectEmployeeFromDropdown(${[e.id,e.firstname,e.lastname,e.phonenumber,e.daily_rate,e.provider,e.shift_id].map(value=>escHtml(JSON.stringify(String(value??'')))).join(',')})">
+        <div>${escHtml(e.firstname||'')} ${escHtml(e.lastname||'')}</div>
+        <div class="emp-dropdown-id">${escHtml(e.id)}</div>
       </div>
     `).join('');
     dd.classList.add('open');
@@ -2729,7 +2613,7 @@ async function saveEmpModal() {
     shift_id:    document.getElementById('modal-emp-shift').value||null,
   };
   if(!body.id){document.getElementById('modal-emp-error').textContent=tx('err_emp_id_modal');return;}
-  const r = await fetch(BASE+'/api/admin/employees',{method:'POST',headers:{'Content-Type':'application/json','x-admin-token':adminToken},body:JSON.stringify(body)});
+  const r = await fetch(BASE+'/api/admin/employees',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const j = await r.json();
   if(j.success){
     toast(tx('emp_saved'));
@@ -2760,7 +2644,7 @@ function statusSpan(s){
 async function previewDailyReport() {
   const d = document.getElementById('report-daily-date').value;
   if(!d){toast(tx('select_date'),false);return;}
-  const r = await fetch(BASE+'/api/reports/daily?date='+d, {headers:{'x-admin-token':adminToken}});
+  const r = await fetch(BASE+'/api/reports/daily?date='+d);
   const j = await r.json();
   const preview = document.getElementById('daily-preview');
   const body = document.getElementById('daily-preview-body');
@@ -2770,8 +2654,8 @@ async function previewDailyReport() {
   }
   body.innerHTML = j.data.map(row=>`
     <div class="preview-row daily-grid">
-      <div class="preview-cell">${row.display_name || row.name || row.employee_id}</div>
-      <div class="preview-cell emp-id">${row.employee_id}</div>
+      <div class="preview-cell">${escHtml(row.display_name || row.name || row.employee_id)}</div>
+      <div class="preview-cell emp-id">${escHtml(row.employee_id)}</div>
       <div class="preview-cell">${row.check_in||'—'}</div>
       <div class="preview-cell">${row.check_out||'—'}</div>
       <div class="preview-cell">${row.total_scans}</div>
@@ -2787,7 +2671,7 @@ async function previewMonthlyReport() {
   const m = document.getElementById('report-month').value;
   const y = document.getElementById('report-year').value;
   if(!y){toast(tx('enter_year'),false);return;}
-  const r = await fetch(`${BASE}/api/reports/monthly?year=${y}&month=${m}`, {headers:{'x-admin-token':adminToken}});
+  const r = await fetch(`${BASE}/api/reports/monthly?year=${y}&month=${m}`);
   const j = await r.json();
   const preview = document.getElementById('monthly-preview');
   const body = document.getElementById('monthly-preview-body');
@@ -2798,8 +2682,8 @@ async function previewMonthlyReport() {
   body.innerHTML = j.data.map(row=>`
     <div class="preview-row monthly-grid">
       <div class="preview-cell emp-id">${row.work_date||''}</div>
-      <div class="preview-cell">${row.display_name || row.name || row.employee_id}</div>
-      <div class="preview-cell emp-id">${row.employee_id}</div>
+      <div class="preview-cell">${escHtml(row.display_name || row.name || row.employee_id)}</div>
+      <div class="preview-cell emp-id">${escHtml(row.employee_id)}</div>
       <div class="preview-cell">${row.check_in||'—'}</div>
       <div class="preview-cell">${row.check_out||'—'}</div>
       <div class="preview-cell">${row.total_scans}</div>
@@ -2815,15 +2699,15 @@ function exportReport(type, format) {
   if(type==='daily'){
     const d=document.getElementById('report-daily-date').value;
     if(!d){toast(tx('select_date_first'),false);return;}
-    url=`${BASE}/api/reports/export/${format}?type=daily&date=${d}&x-admin-token=${adminToken}`;
+    url=`${BASE}/api/reports/export/${format}?type=daily&date=${d}`;
   } else {
     const m=document.getElementById('report-month').value;
     const y=document.getElementById('report-year').value;
     if(!y){toast(tx('enter_year_first'),false);return;}
-    url=`${BASE}/api/reports/export/${format}?type=monthly&year=${y}&month=${m}&x-admin-token=${adminToken}`;
+    url=`${BASE}/api/reports/export/${format}?type=monthly&year=${y}&month=${m}`;
   }
   // Create a temporary form to POST with auth header via fetch + blob download
-  fetch(url, {headers:{'x-admin-token':adminToken}})
+  fetch(url)
     .then(r=>{if(!r.ok) throw new Error(tx('toast_failed')); return r.blob();})
     .then(blob=>{
       const ext = format==='pdf'?'.pdf':'.xlsx';
@@ -2857,8 +2741,7 @@ function applyTheme() {
   document.getElementById('compliance-date').addEventListener('change', loadCompliance);
   document.getElementById('summary-date').addEventListener('change', loadSummary);
   applyTheme();
-  await restoreAdminSession();
-  updateSmsPanelGate();
+  sessionStorage.removeItem("smartpay-admin-session");
   loadStats(); loadLive();
   setInterval(loadLive, 10000);
   setInterval(loadStats, 15000);

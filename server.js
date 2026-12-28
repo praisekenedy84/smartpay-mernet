@@ -1,8 +1,7 @@
 require('dotenv').config();
 const express = require('express');
-const cors = require('cors');
+const {context,scopedPool} = require('./lib/tenants');
 const path = require('path');
-const { fork } = require('child_process');
 const { Pool } = require('pg');
 const { ensureSmartpayExtendedTables } = require('./lib/schemaSmartpay');
 const { DEFAULT_TEMPLATE } = require('./lib/smsTemplate');
@@ -11,7 +10,7 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 // DB Pool
-const pool = new Pool({
+const db = new Pool({
   host: process.env.DB_HOST,
   port: process.env.DB_PORT,
   database: process.env.DB_NAME,
@@ -19,29 +18,8 @@ const pool = new Pool({
   password: process.env.DB_PASSWORD,
 });
 
-pool.connect((err) => {
-  if (err) {
-    console.error('❌ Database connection failed:', err.message);
-  } else {
-    console.log('✅ Connected to PostgreSQL (attendance)');
-  }
-});
+const pool = scopedPool(db);
 
-(async function bootstrapSmartpaySchema() {
-  try {
-    const c = await pool.connect();
-    try {
-      await ensureSmartpayExtendedTables(c);
-    } finally {
-      c.release();
-    }
-    await ensureSmartpaySettingsTable();
-  } catch (e) {
-    console.error('⚠ Schema bootstrap:', e.message);
-  }
-})();
-
-// ── Global default shift (per-employee override: employeex.shift_id) ──
 const SETTING_KEY_DEFAULT_SHIFT = 'default_shift_id';
 const SETTING_KEY_SMS_TEMPLATE = 'sms_eligibility_template';
 
@@ -92,7 +70,7 @@ async function getDefaultShiftIdFromDb() {
 }
 
 // ── attlog column detection (HIKCentral often uses quoted mixed-case cols, e.g. "personName", "employeeID") ──
-let _attlogSchemaCache = null;
+const schemas = new Map();
 
 function quotePgIdent(name) {
   if (!name) return '';
@@ -110,11 +88,12 @@ function findColumnI(cols, want) {
 }
 
 async function getAttlogSchema() {
-  if (_attlogSchemaCache) return _attlogSchemaCache;
+  const company = context.getStore();
+  if (schemas.has(company)) return schemas.get(company);
   const r = await pool.query(`
     SELECT column_name
     FROM information_schema.columns
-    WHERE table_schema = CURRENT_SCHEMA() AND table_name = 'attlog'
+    WHERE table_schema = CURRENT_SCHEMA() AND table_name = 'tenant_attlog'
     ORDER BY ordinal_position
   `);
   const cols = r.rows.map((x) => x.column_name);
@@ -159,7 +138,7 @@ async function getAttlogSchema() {
     findColumnI(cols, 'authDateTime');
   const authDtCol = dtRaw ? quotePgIdent(dtRaw) : 'authdatetime';
 
-  _attlogSchemaCache = { cols, idCol, displayMaxSql, displayTrimSqlTemplate, authDtCol };
+  schemas.set(company, { cols, idCol, displayMaxSql, displayTrimSqlTemplate, authDtCol });
   if (idCol) {
     console.log(
       `[attlog] id column: ${idCol} | name field: ${displayMaxSql ? 'resolved' : 'none'} | time: ${authDtCol}`
@@ -167,12 +146,12 @@ async function getAttlogSchema() {
   } else {
     console.warn('[attlog] no employee id column found — check table name / schema');
   }
-  return _attlogSchemaCache;
+  return schemas.get(company);
 }
 
 /** HR name (employeex), else latest attlog display name, else employee id. Call after getAttlogSchema(). */
 function buildDisplayNameSql(employeeIdRef, eAlias = 'e') {
-  const s = _attlogSchemaCache;
+  const s = schemas.get(context.getStore());
   const hr = `NULLIF(TRIM(CONCAT_WS(' ', NULLIF(TRIM(${eAlias}.firstname::text), ''), NULLIF(TRIM(${eAlias}.lastname::text), ''))), '')`;
   if (!s || !s.idCol || !s.displayTrimSqlTemplate) {
     return `COALESCE(${hr}, TRIM(${employeeIdRef}::text))`;
@@ -180,12 +159,13 @@ function buildDisplayNameSql(employeeIdRef, eAlias = 'e') {
   const inner = s.displayTrimSqlTemplate.replace(/\ba\./g, 'a2.');
   return `COALESCE(
     ${hr},
-    (SELECT ${inner} FROM attlog a2 WHERE TRIM(a2.${s.idCol}::text) = TRIM(${employeeIdRef}::text) ORDER BY a2.${s.authDtCol} DESC NULLS LAST LIMIT 1),
+    (SELECT ${inner} FROM tenant_attlog a2 WHERE TRIM(a2.${s.idCol}::text) = TRIM(${employeeIdRef}::text) ORDER BY a2.${s.authDtCol} DESC NULLS LAST LIMIT 1),
     TRIM(${employeeIdRef}::text)
   )`;
 }
 
-app.use(cors());
+async function start() {
+  await require("./lib/platform")(app, db)
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -447,7 +427,7 @@ app.get('/api/attlog/recent', async (req, res) => {
   try {
     const { authDtCol } = await getAttlogSchema();
     const result = await pool.query(`
-      SELECT * FROM attlog
+      SELECT * FROM tenant_attlog
       ORDER BY ${authDtCol} DESC
       LIMIT 20
     `);
@@ -460,10 +440,7 @@ app.get('/api/attlog/recent', async (req, res) => {
 // ── ADMIN ROUTES (password protected) ────────────────────
 
 function adminAuth(req, res, next) {
-  const token = req.headers['x-admin-token'] || req.query['x-admin-token'];
-  if (token !== process.env.ADMIN_PASSWORD) {
-    return res.status(401).json({ success: false, error: 'Unauthorized' });
-  }
+  if (!req.company) return res.sendStatus(403);
   next();
 }
 
@@ -581,13 +558,13 @@ app.get('/api/employees/from-attlog', async (req, res) => {
     const defShift = sqlDefaultShiftIdScalar();
     const hasAttlogName = !!displayTrimSqlTemplate;
     const nameSub = hasAttlogName
-      ? `(SELECT MAX(${displayTrimSqlTemplate.replace(/\ba\./g, 'a_nm.')}) FROM attlog a_nm WHERE TRIM(a_nm.${idCol}::text) = TRIM(i.id))`
+      ? `(SELECT MAX(${displayTrimSqlTemplate.replace(/\ba\./g, 'a_nm.')}) FROM tenant_attlog a_nm WHERE TRIM(a_nm.${idCol}::text) = TRIM(i.id))`
       : 'NULL::text';
 
     const sql = `
       WITH ids AS (
         SELECT TRIM(a.${idCol}::text) AS id
-        FROM attlog a
+        FROM tenant_attlog a
         WHERE TRIM(a.${idCol}::text) IS NOT NULL AND TRIM(a.${idCol}::text) <> ''
         UNION
         SELECT TRIM(al.employee_id::text) AS id
@@ -598,7 +575,7 @@ app.get('/api/employees/from-attlog', async (req, res) => {
         SELECT TRIM(a.${idCol}::text) AS id,
                MAX(a.${authDtCol}::timestamp) AS last_swipe,
                COUNT(*)::bigint AS cnt
-        FROM attlog a
+        FROM tenant_attlog a
         GROUP BY TRIM(a.${idCol}::text)
       ),
       al_agg AS (
@@ -684,7 +661,7 @@ app.get('/api/admin/employees/:id', adminAuth, async (req, res) => {
 
     const inLog = await pool.query(
       `SELECT COUNT(*)::int AS n, MAX(a.${idCol}::text) AS canonical_id
-       FROM attlog a WHERE TRIM(a.${idCol}::text) = TRIM($1)`,
+       FROM tenant_attlog a WHERE TRIM(a.${idCol}::text) = TRIM($1)`,
       [rawId]
     );
     if (!inLog.rows[0] || inLog.rows[0].n === 0) {
@@ -695,7 +672,7 @@ app.get('/api/admin/employees/:id', adminAuth, async (req, res) => {
     let fullName = '';
     if (displayMaxSql) {
       const pn = await pool.query(
-        `SELECT ${displayMaxSql} AS disp FROM attlog a WHERE TRIM(a.${idCol}::text) = TRIM($1)`,
+        `SELECT ${displayMaxSql} AS disp FROM tenant_attlog a WHERE TRIM(a.${idCol}::text) = TRIM($1)`,
         [rawId]
       );
       fullName = pn.rows[0] && pn.rows[0].disp ? String(pn.rows[0].disp).trim() : '';
@@ -748,7 +725,7 @@ app.delete('/api/admin/employees/:id', adminAuth, async (req, res) => {
       const { idCol } = await getAttlogSchema();
       if (idCol) {
         const r = await client.query(
-          `DELETE FROM attlog WHERE TRIM(${idCol}::text) = TRIM($1::text)`,
+          `DELETE FROM tenant_attlog WHERE TRIM(${idCol}::text) = TRIM($1::text)`,
           [rawId]
         );
         counts.attlog = r.rowCount || 0;
@@ -790,7 +767,7 @@ app.delete('/api/admin/employees/:id', adminAuth, async (req, res) => {
     const { idCol } = await getAttlogSchema();
     if (idCol) {
       const still = await pool.query(
-        `SELECT 1 FROM attlog a WHERE TRIM(a.${idCol}::text) = TRIM($1::text) LIMIT 1`,
+        `SELECT 1 FROM tenant_attlog a WHERE TRIM(a.${idCol}::text) = TRIM($1::text) LIMIT 1`,
         [rawId]
       );
       if (still.rows.length) {
@@ -1349,69 +1326,19 @@ app.get('/api/reports/export/pdf', adminAuth, async (req, res) => {
 });
 
 // ── SERVE DASHBOARD ───────────────────────────────────────
-app.get('*', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+app.get('*', (req,res) => {
+  if (req.path.startsWith('/api/')) return res.sendStatus(404)
+  res.redirect('/')
 });
 
-// ── Poller (attlog → attendance_log) — same lifecycle as this server ──
-let pollerChild = null;
+await context.run(1,ensureSmartpaySettingsTable)
+return app.listen(PORT,process.env.BIND_HOST || '127.0.0.1', () => {
+  console.log('SmartPay listening on',PORT)
 
-function startPollerWithServer() {
-  const off = process.env.DISABLE_POLLER === '1' || process.env.DISABLE_POLLER === 'true';
-  if (off) {
-    console.log('[poller] skipped (set DISABLE_POLLER=1 to run dashboard only)');
-    return;
-  }
-  const pollerPath = path.join(__dirname, 'poller.js');
-  pollerChild = fork(pollerPath, [], {
-    cwd: __dirname,
-    env: process.env,
-    silent: false,
-  });
-  pollerChild.on('error', (err) => {
-    console.error('[poller] spawn error:', err.message);
-  });
-  pollerChild.on('exit', (code, signal) => {
-    pollerChild = null;
-    if (signal) {
-      console.log(`[poller] stopped (signal ${signal})`);
-    } else {
-      console.log(`[poller] process exited (code ${code})`);
-    }
-  });
-  console.log('[poller] started alongside server (pid ' + pollerChild.pid + ')');
+})
 }
-
-function stopPollerChild() {
-  if (!pollerChild || pollerChild.killed) return;
-  try {
-    pollerChild.kill('SIGTERM');
-  } catch (e) {
-    console.error('[poller] kill:', e.message);
-  }
-}
-
-function shutdown() {
-  stopPollerChild();
-  process.exit(0);
-}
-
-process.on('SIGINT', () => {
-  console.log('\n[server] SIGINT — shutting down');
-  shutdown();
-});
-process.on('SIGTERM', () => {
-  console.log('[server] SIGTERM — shutting down');
-  shutdown();
-});
-
-app.listen(PORT, async () => {
-  console.log(`🚀 SmartPay Dashboard running on http://localhost:${PORT}`);
-  try {
-    await ensureSmartpaySettingsTable();
-    console.log('[settings] default shift key ready');
-  } catch (e) {
-    console.error('[settings]', e.message);
-  }
-  startPollerWithServer();
-});
+module.exports = {start,db}
+if (require.main === module) start().catch(error => {
+  console.error('Startup failed',error.message)
+  process.exit(1)
+})
