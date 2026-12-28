@@ -964,7 +964,7 @@
           <button type="button" class="lang-btn" id="lang-sw" onclick="setLocale('sw')" data-i18n-title="lang_sw_title" title="Kiswahili">SW</button>
         </div>
         <div class="live-badge"><div class="live-dot"></div><span data-i18n="live_badge">Live</span></div>
-        <div class="clock" id="clock">--:--:--</div>
+        <div class="clock" id="clock" title="GMT+3">--:--:--</div>
         <button class="theme-toggle" id="theme-toggle" onclick="toggleTheme()" data-i18n-title="theme_toggle_title" title="Toggle light/dark mode">🌙</button>
       </div>
     </header>
@@ -1953,7 +1953,7 @@ function adminLogout() {
 
 function updateClock() {
   const loc = appLocale === 'sw' ? 'sw-TZ' : 'en-GB';
-  document.getElementById('clock').textContent = new Date().toLocaleTimeString(loc, { hour12: false });
+  document.getElementById('clock').textContent = new Date().toLocaleTimeString(loc, { hourCycle: 'h23', timeZone: 'Africa/Nairobi' });
 }
 setInterval(updateClock,1000); updateClock();
 
@@ -1979,10 +1979,10 @@ function showTab(name) {
     loadEmployees();
   }
   if (name === 'reports') {
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIsoDate();
     document.getElementById('report-daily-date').value = today;
-    document.getElementById('report-year').value = new Date().getFullYear();
-    document.getElementById('report-month').value = new Date().getMonth() + 1;
+    document.getElementById('report-year').value = Number(today.slice(0, 4));
+    document.getElementById('report-month').value = Number(today.slice(5, 7));
   }
 }
 
@@ -2003,9 +2003,7 @@ function fmtTime(ts) {
   if (/^\d{2}:\d{2}$/.test(s)) return s + ':00';
   const d = new Date(s);
   if (Number.isNaN(d.getTime())) return '—';
-  const p = (n) => String(n).padStart(2, '0');
-  // Legacy ISO from JSON Date: use UTC clock face only — never the browser timezone.
-  return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
+  return d.toLocaleTimeString('en-GB', { hourCycle: 'h23', timeZone: 'Africa/Nairobi' });
 }
 function fmtName(row) {
   const dn = row.display_name != null && String(row.display_name).trim() !== '' ? String(row.display_name).trim() : '';
@@ -2094,12 +2092,12 @@ async function loadLive() {
         <td>${pay}</td>
       </tr>`;
     }).join('');
-    document.getElementById('live-updated').textContent = tx('live_updated', { time: new Date().toLocaleTimeString(loc, { hour12: false }) });
+    document.getElementById('live-updated').textContent = tx('live_updated', { time: new Date().toLocaleTimeString(loc, { hourCycle: 'h23', timeZone: 'Africa/Nairobi' }) });
   } catch(e){document.getElementById('live-body').innerHTML='<tr><td colspan="5" class="no-data">'+escHtml(tx('live_conn_error'))+'</td></tr>';}
 }
 
 function todayIsoDate() {
-  return new Date().toISOString().split('T')[0];
+  return new Date().toLocaleDateString('sv-SE', { timeZone: 'Africa/Nairobi' });
 }
 
 async function loadCompliance() {
@@ -2476,7 +2474,7 @@ async function loadSmsLogs(page) {
       const nm = escHtml(((row.firstname || '') + ' ' + (row.lastname || '')).trim() || '—');
       const rawMsg = row.message_body || '';
       const msg = escHtml(rawMsg.slice(0, 120)) + (rawMsg.length > 120 ? '…' : '');
-      const sent = row.created_at ? new Date(row.created_at).toLocaleString(loc) : '—';
+      const sent = row.created_at ? new Date(row.created_at).toLocaleString(loc, { timeZone: 'Africa/Nairobi' }) : '—';
       const st = escHtml(row.status || '—');
       return `<tr>
         <td class="emp-id" style="font-size:11px">${escHtml(sent)}</td>

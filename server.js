@@ -1,4 +1,6 @@
 require('dotenv').config();
+// Device timestamps without offsets represent local attendance time.
+process.env.TZ = 'Africa/Nairobi';
 const express = require('express');
 const {context,scopedPool} = require('./lib/tenants');
 const path = require('path');
@@ -11,6 +13,7 @@ const PORT = process.env.PORT || 3000;
 
 // DB Pool
 const db = new Pool({
+  options: '-c timezone=Africa/Nairobi',
   host: process.env.DB_HOST,
   port: process.env.DB_PORT,
   database: process.env.DB_NAME,
@@ -202,7 +205,7 @@ app.get('/api/attendance/live', async (req, res) => {
 
 // Daily summary: per employee today (check-in/out = first/last scan; eligibility matches compliance / poller)
 app.get('/api/attendance/summary', async (req, res) => {
-  const date = req.query.date || new Date().toISOString().split('T')[0];
+  const date = req.query.date || new Date().toLocaleDateString('sv-SE');
   try {
     await getAttlogSchema();
     await ensureSmartpaySettingsTable();
@@ -325,7 +328,7 @@ app.get('/api/stats', async (req, res) => {
 
 // Shift compliance: first scan = check-in, last scan = effective check-out
 app.get('/api/attendance/compliance', async (req, res) => {
-  const date = req.query.date || new Date().toISOString().split('T')[0];
+  const date = req.query.date || new Date().toLocaleDateString('sv-SE');
   try {
     await getAttlogSchema();
     await ensureSmartpaySettingsTable();
@@ -920,7 +923,7 @@ app.post('/api/webhooks/textify', async (req, res) => {
 
 // Daily report data
 app.get('/api/reports/daily', adminAuth, async (req, res) => {
-  const date = req.query.date || new Date().toISOString().split('T')[0];
+  const date = req.query.date || new Date().toLocaleDateString('sv-SE');
   try {
     await getAttlogSchema();
     await ensureSmartpaySettingsTable();

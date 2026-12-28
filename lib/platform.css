@@ -436,3 +436,103 @@ aside footer b,.companies nav b {
   .companies nav strong { width:calc(100% - 48px) }
   #overview { margin-bottom:14px }
 }
+
+/* Platform panels and attendance activity */
+body:has(aside) main > [hidden],.analytics [hidden] { display:none }
+aside ~ main { --line:#e5e7eb; --muted:#667085 }
+aside ~ main > h1 { font-size:25px; font-weight:650; letter-spacing:-.65px }
+aside ~ main section, .analytics article,.inventory article {
+  margin:0 0 18px; border:1px solid var(--line); border-radius:13px;
+  box-shadow:0 1px 2px #10182806; background:#fff; min-width:0;
+}
+aside ~ main h2 { font-size:17px; letter-spacing:-.3px }
+aside ~ main h3 { font-size:15px; margin:0 0 14px; font-weight:600 }
+aside ~ main p { color:var(--muted); max-width:78ch }
+aside ~ main section > form,.account-grid article + article form {
+  background:#fafbfc; border:1px solid var(--line); padding:16px; border-radius:10px;
+  align-items:end; margin:12px 0; gap:12px
+}
+aside ~ main form label { min-width:0; flex:1 1 155px; gap:7px; font-size:13px }
+aside ~ main form button { flex-shrink:0; max-width:100% }
+aside ~ main section > form:has(input[value=remove]) button, .account-grid form:has(input[value=remove]) button { color:#a51c32 }
+aside ~ main table { margin:12px 0 6px; font-size:13px }
+aside ~ main td { max-width:420px; overflow-wrap:anywhere }
+aside ~ main td:has(form) { min-width:160px }
+#devices td:last-child { min-width:270px }
+#devices td form { padding:10px 0; border-bottom:1px solid var(--line) }
+.companies details { margin:0 0 14px; padding:12px 16px; box-shadow:none; background:#fafbfc }
+.companies summary { color:#2455bd; font-weight:600 }
+.companies header { justify-content:space-between }
+.metrics { margin-bottom:18px }
+.metrics a { display:flex; flex-direction:column; align-items:flex-start; gap:8px; border:1px solid var(--line) }
+.metrics a::after { display:block; top:21px; right:16px }
+.metrics a small { font-size:12px; font-weight:400 }
+.analytics,.inventory { display:grid; gap:18px; grid-template-columns:minmax(0,2fr) minmax(250px,1fr) }
+.inventory { grid-template-columns:repeat(2,minmax(0,1fr)) }
+.analytics header { display:flex; justify-content:space-between; margin:0 0 14px; gap:8px }
+.analytics h2 { margin:0 }
+.analytics select[id] { width:auto; font-size:13px }
+.analytics details { padding:9px 0; border:none; box-shadow:none; margin:6px 0 }
+.analytics summary { font-size:13px; font-weight:500 }
+.breakdown { display:grid; grid-template-columns:1fr auto; align-items:center; gap:7px; margin-top:22px; color:#4b5563; font-size:13px }
+.breakdown b { font-weight:600; color:#18181b }
+.breakdown meter { grid-column:1/-1; width:100%; height:10px; appearance:none; background:#eff1f5; border:0; border-radius:6px }
+.breakdown meter::-webkit-meter-bar { background:#eff1f5; border:none }
+.breakdown meter::-webkit-meter-optimum-value { background:var(--tone); border-radius:6px }
+.breakdown meter::-moz-meter-bar { background:var(--tone); border-radius:6px }
+.bars { display:flex; height:178px; margin-top:22px; position:relative }
+.axis { display:flex; flex-direction:column; justify-content:space-between; padding:0 8px 20px 0 }
+.day { flex:1; min-width:0; text-align:center }
+.plot { display:flex; align-items:end; justify-content:center; height:calc(100% - 20px); background:repeating-linear-gradient(to top,#e8ebf2 0 1px,transparent 1px 25%) }
+.plot i { background:#3971ed; width:72%; max-width:38px; border-radius:4px 4px 0 0 }
+.day:hover i,.day:focus i { background:#174abc }
+.day small { white-space:nowrap; font-size:11px; margin-top:4px; display:block }
+.tip { display:none; position:absolute; top:-22px; left:0; right:0; z-index:2; background:#18181b; color:white; border-radius:6px; padding:8px; font-size:12px }
+.day:is(:hover,:focus) .tip { display:block }
+@media(max-width:1100px) {
+  .analytics { grid-template-columns:minmax(0,1fr) }
+  .metrics { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media(max-width:650px) {
+  .inventory,.account-grid { grid-template-columns:minmax(0,1fr) }
+  .metrics a::after { display:none }
+  .metrics a { padding:14px }
+  .day small { font-size:9px }
+  .analytics header { flex-wrap:wrap }
+  .companies form { flex:1 }
+  .companies button { width:100% }
+  .companies input[type=search] { width:100% }
+}
+@media(max-width:700px) {
+  aside ~ main section > table,aside ~ main section > table tbody,
+  aside ~ main section > table tr,aside ~ main section > table td {
+    display:block; width:100%; max-width:100%; min-width:0;
+  }
+  aside ~ main section > table tr:first-child { display:none }
+  aside ~ main section > table tr { border:1px solid var(--line); border-radius:9px; padding:10px; margin-bottom:12px }
+  aside ~ main section > table td { border:none; padding:5px; min-width:0 }
+  aside ~ main section > table td[data-label]::before { content:attr(data-label); display:block; font-weight:500; color:var(--muted); font-size:12px }
+  #devices td:last-child { min-width:0 }
+  .account-grid article { padding:12px }
+  .account-grid details { padding:10px }
+  .account-grid article + article form { padding:8px }
+}
+.legend { display:flex; flex-wrap:wrap; gap:12px; margin:14px 0 0; font-size:12px; color:#525866 }
+.imported { --series:#3971ed }
+.pending { --series:#eea426 }
+.failed { --series:#de465b }
+.legend span::before { content:""; display:inline-block; width:9px; height:9px; background:var(--series); border-radius:3px; margin-right:5px }
+.plot i { overflow:hidden; background:#dce3ef }
+.plot i span { display:block; background:var(--series) }
+.day:is(:hover,:focus) i { filter:brightness(.88) }
+.day:last-child small { text-align:right; direction:rtl }
+.analytics details { overflow-x:auto }
+aside ~ main .companies nav { gap:12px }
+aside ~ main .companies nav strong { flex:1; min-width:0 }
+aside ~ main .companies nav small { margin-right:0 }
+@media(max-width:650px) {
+  aside ~ main .companies nav strong { flex:1 1 calc(100% - 48px) }
+  .companies nav small { margin-right:auto }
+  .bars .day:last-child small { width:30px; margin-left:auto; float:right }
+  .bars { margin-right:4px }
+}
