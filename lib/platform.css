@@ -265,8 +265,38 @@ td,th {
 td form {
   margin: 0;
 }
-body:has(.login) {
-  background: radial-gradient(#dcdce3 0.8px,transparent 1px) 0 0/20px 20px,#fafafa;
+body:has(.signin-shell) { background:#f3f6fb }
+main:has(.signin-shell) {
+  display:grid; place-items:center; min-height:100vh; min-height:100dvh;
+  padding:24px 0; margin:0 auto;
+}
+.signin-shell {
+  display:grid; grid-template-columns:1fr 1fr; width:min(980px,100%);
+  background:white; border-radius:22px; overflow:hidden;
+  box-shadow:0 16px 64px #253b6617,0 0 0 1px #1529590a;
+}
+.signin-intro,.signin-shell section.login { padding:clamp(32px,5vw,60px); margin:0; min-width:0 }
+.signin-intro {
+  color:white;
+  background:repeating-radial-gradient(circle at 115% 116%,transparent 0 24px,#ffffff12 25px 26px,transparent 27px 38px),
+    linear-gradient(145deg,#183578,#285dde 76%,#427dff);
+}
+.signin-intro strong { display:flex; align-items:center; font-size:23px; letter-spacing:-.7px }
+.signin-intro em { background:white; color:#2253cc }
+.signin-intro h2 { font-size:clamp(32px,3.6vw,46px); letter-spacing:-1.6px; line-height:1.1; margin:60px 0 18px }
+.signin-intro p { color:#e3ecff; font-size:16px; line-height:1.65 }
+.signin-intro ul { display:grid; gap:16px; list-style:none; padding:0; margin:36px 0 0 }
+.signin-intro li { display:flex; align-items:center; gap:12px; font-weight:500 }
+.signin-intro svg { flex:none }
+.signin-shell section.login { align-self:center; border:0; border-radius:0; box-shadow:none; overflow:visible }
+.login p { color:#606b7d; margin:8px 0 26px }
+.login form > button { background:#2158cf }
+@media(max-width:760px) {
+  .signin-shell { grid-template-columns:minmax(0,1fr); max-width:460px }
+  .signin-intro,.signin-shell section.login { padding:24px }
+  .signin-intro h2 { margin:18px 0 8px; font-size:25px; letter-spacing:-.6px }
+  .signin-intro p { font-size:14px; margin:0 }
+  .signin-intro ul { display:none }
 }
 @media (max-width:650px) {
   .metrics a {
