@@ -63,7 +63,7 @@ to the companies' attendance time zone. The source timestamps are local clock ti
    receive separate company_ID schemas. Only onboard the original company if its existing data
    belongs exclusively to that company.
 2. Set DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD and a unique ADMIN_PASSWORD
-   (at least 12 characters) for the first boot. Run npm start, visit /platform and sign in as
+   for the first boot. Run npm start, visit /platform and sign in as
    admin. The server uses ADMIN_PASSWORD once when creating the first account. Remove the
    bootstrap value after verifying the login. Create named platform admins and company admins.
 3. Grant full-company memberships only to administrators who manage the entire company.
